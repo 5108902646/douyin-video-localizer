@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ project.name }}</title>
+    <style>
+      :root { font-family: Inter, Arial, sans-serif; background: #f7f8fa; color: #18202a; }
+      body { margin: 0; }
+      main { max-width: 980px; margin: 0 auto; padding: 34px 20px; }
+      a { color: #1769aa; }
+      h1 { font-size: 30px; margin: 0 0 8px; letter-spacing: 0; }
+      .muted { color: #5b6878; }
+      .panel { background: #fff; border: 1px solid #dfe5ec; border-radius: 8px; padding: 20px; margin-top: 18px; }
+      .actions { display: flex; flex-wrap: wrap; gap: 10px; }
+      button {
+        border: 0; border-radius: 6px; background: #1769aa; color: #fff; padding: 10px 14px;
+        font-weight: 700; cursor: pointer;
+      }
+      button.secondary { background: #2f4858; }
+      button:disabled { opacity: .55; cursor: wait; }
+      pre { background: #111827; color: #e5e7eb; padding: 14px; border-radius: 6px; overflow: auto; }
+      .links { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 10px; }
+      .warning { border-left: 4px solid #d97706; padding: 8px 10px; background: #fff7ed; margin: 8px 0; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <a href="/">Back</a>
+      <h1>{{ project.name }}</h1>
+      <div class="muted">Project #{{ project.id }} · {{ project.status }} · {{ "%.2f"|format(project.duration or 0) }}s</div>
+
+      <section class="panel">
+        <h2>Jobs</h2>
+        <div class="actions">
+          <button data-job="subtitle">Generate subtitles</button>
+          <button data-job="dubbing">Generate dubbing</button>
+          <button data-job="full" class="secondary">Generate full video</button>
+        </div>
+        <pre id="job-status">No job running.</pre>
+      </section>
+
+      <section class="panel">
+        <h2>Downloads</h2>
+        <div class="links">
+          <a href="/projects/{{ project.id }}/download/subtitled">subtitled.mp4</a>
+          <a href="/projects/{{ project.id }}/download/final">final_full.mp4</a>
+          <a href="/projects/{{ project.id }}/download/artifact/subtitles.ass">subtitles.ass</a>
+          <a href="/projects/{{ project.id }}/download/artifact/subtitles.srt">subtitles.srt</a>
+          <a href="/projects/{{ project.id }}/download/artifact/qc_report.json">qc_report.json</a>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>QC Warnings</h2>
+        <div id="qc">Loading...</div>
+      </section>
+
+      <section class="panel">
+        <h2>Artifacts</h2>
+        <pre id="project-json">Loading...</pre>
+      </section>
+    </main>
+    <script>
+      const projectId = {{ project.id }};
+      const jobStatus = document.querySelector("#job-status");
+
+      async function refreshProject() {
+        const response = await fetch(`/projects/${projectId}`);
+        const payload = await response.json();
+        document.querySelector("#project-json").textContent = JSON.stringify(payload.artifacts, null, 2);
+        const qc = payload.qc_report;
+        const qcNode = document.querySelector("#qc");
+        if (!qc) {
+          qcNode.textContent = "No QC report yet.";
+        } else if (!qc.warnings || qc.warnings.length === 0) {
+          qcNode.textContent = "No warnings.";
+        } else {
+          qcNode.innerHTML = qc.warnings.map(item => `<div class="warning">${item.code}: ${item.message}</div>`).join("");
+        }
+      }
+
+      async function pollJob(jobId) {
+        const timer = setInterval(async () => {
+          const response = await fetch(`/jobs/${jobId}`);
+          const job = await response.json();
+          jobStatus.textContent = JSON.stringify(job, null, 2);
+          if (job.status === "done" || job.status === "error") {
+            clearInterval(timer);
+            document.querySelectorAll("button[data-job]").forEach(button => button.disabled = false);
+            refreshProject();
+          }
+        }, 1500);
+      }
+
+      async function startJob(type) {
+        document.querySelectorAll("button[data-job]").forEach(button => button.disabled = true);
+        jobStatus.textContent = `Queueing ${type} job...`;
+        try {
+          const response = await fetch(`/projects/${projectId}/jobs/${type}`, { method: "POST" });
+          const payload = await response.json();
+          if (!response.ok) throw new Error(payload.detail || "Could not queue job");
+          pollJob(payload.id);
+        } catch (error) {
+          jobStatus.textContent = error.message;
+          document.querySelectorAll("button[data-job]").forEach(button => button.disabled = false);
+        }
+      }
+
+      document.querySelectorAll("button[data-job]").forEach(button => {
+        button.addEventListener("click", () => startJob(button.dataset.job));
+      });
+      refreshProject();
+    </script>
+  </body>
+</html>
+
